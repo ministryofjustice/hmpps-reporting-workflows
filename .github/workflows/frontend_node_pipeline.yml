@@ -227,7 +227,7 @@ jobs:
 
   node_validate:
     name: Node validate
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/node_validate.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/node_validate.yml@v1
     secrets: inherit
     with:
       node-version: ${{ inputs.node-version }}
@@ -241,7 +241,7 @@ jobs:
     name: Integration tests
     if: inputs.enable-integration-tests
     needs: [node_validate]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/node_integration_tests.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/node_integration_tests.yml@v1
     with:
       node-version: ${{ inputs.node-version }}
       install-command: ${{ inputs.install-command }}
@@ -257,7 +257,7 @@ jobs:
 
   helm_lint_primary_dev:
     name: Helm lint primary (dev)
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.primary-dev-env }}
       chart-name: ${{ inputs.primary-chart-name }}
@@ -265,7 +265,7 @@ jobs:
 
   helm_lint_primary_test:
     name: Helm lint primary (test)
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.primary-test-env }}
       chart-name: ${{ inputs.primary-chart-name }}
@@ -273,7 +273,7 @@ jobs:
 
   helm_lint_primary_preprod:
     name: Helm lint primary (preprod)
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.primary-preprod-env }}
       chart-name: ${{ inputs.primary-chart-name }}
@@ -281,7 +281,7 @@ jobs:
 
   helm_lint_primary_prod:
     name: Helm lint primary (prod)
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.primary-prod-env }}
       chart-name: ${{ inputs.primary-chart-name }}
@@ -290,7 +290,7 @@ jobs:
   helm_lint_probation_dev:
     name: Helm lint probation (dev)
     if: inputs.enable-probation
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.probation-dev-env }}
       chart-name: ${{ inputs.probation-chart-name }}
@@ -299,7 +299,7 @@ jobs:
   helm_lint_probation_test:
     name: Helm lint probation (test)
     if: inputs.enable-probation
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.probation-test-env }}
       chart-name: ${{ inputs.probation-chart-name }}
@@ -308,7 +308,7 @@ jobs:
   helm_lint_probation_preprod:
     name: Helm lint probation (preprod)
     if: inputs.enable-probation
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.probation-preprod-env }}
       chart-name: ${{ inputs.probation-chart-name }}
@@ -317,7 +317,7 @@ jobs:
   helm_lint_probation_prod:
     name: Helm lint probation (prod)
     if: inputs.enable-probation
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/helm_lint.yml@v1
     with:
       environment: ${{ inputs.probation-prod-env }}
       chart-name: ${{ inputs.probation-chart-name }}
@@ -354,7 +354,7 @@ jobs:
       - helm_lint_probation_prod
     permissions:
       contents: write
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/release_tag.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/release_tag.yml@v1
     with:
       bump-strategy: ${{ inputs.version-bump-strategy }}
 
@@ -390,7 +390,7 @@ jobs:
       - helm_lint_probation_prod
       - app_version
       - release_tag
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/docker_build.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/docker_build.yml@v1
     secrets: inherit
     with:
       dockerfile-dir: ${{ inputs.dockerfile-dir }}
@@ -414,7 +414,7 @@ jobs:
     needs: [release_tag, build_docker]
     permissions:
       contents: write
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/github_release.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/github_release.yml@v1
     with:
       tag: ${{ needs.release_tag.outputs.tag }}
       previous-stable: ${{ needs.release_tag.outputs.previous-stable }}
@@ -433,7 +433,7 @@ jobs:
       needs.build_docker.result == 'success' &&
       needs.app_version.result == 'success'
     needs: [build_docker, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.primary-dev-env }}
@@ -457,7 +457,7 @@ jobs:
       needs.deploy_primary_dev.result == 'success' &&
       contains(fromJSON('["success","skipped"]'), needs.deploy_probation_dev.result)
     needs: [deploy_primary_dev, deploy_probation_dev]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/node_acceptance_tests.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/node_acceptance_tests.yml@v1
     secrets: inherit
     with:
       node-version: ${{ inputs.node-version }}
@@ -474,7 +474,7 @@ jobs:
       needs.deploy_primary_dev.result == 'success' &&
       (needs.acceptance_tests.result == 'success' || !inputs.enable-acceptance-tests)
     needs: [deploy_primary_dev, acceptance_tests, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.primary-test-env }}
@@ -498,7 +498,7 @@ jobs:
       needs.deploy_primary_dev.result == 'success' &&
       (needs.acceptance_tests.result == 'success' || !inputs.enable-acceptance-tests)
     needs: [deploy_primary_dev, acceptance_tests, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.primary-preprod-env }}
@@ -521,7 +521,7 @@ jobs:
       github.ref == inputs.deploy-ref &&
       needs.deploy_primary_preprod.result == 'success'
     needs: [deploy_primary_preprod, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.primary-prod-env }}
@@ -549,7 +549,7 @@ jobs:
       needs.helm_lint_probation_dev.result == 'success' &&
       needs.app_version.result == 'success'
     needs: [build_docker, helm_lint_probation_dev, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.probation-dev-env }}
@@ -570,7 +570,7 @@ jobs:
       needs.helm_lint_probation_test.result == 'success' &&
       (needs.acceptance_tests.result == 'success' || !inputs.enable-acceptance-tests)
     needs: [deploy_probation_dev, acceptance_tests, helm_lint_probation_test, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.probation-test-env }}
@@ -592,7 +592,7 @@ jobs:
       needs.helm_lint_probation_preprod.result == 'success' &&
       (needs.acceptance_tests.result == 'success' || !inputs.enable-acceptance-tests)
     needs: [deploy_probation_dev, acceptance_tests, helm_lint_probation_preprod, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.probation-preprod-env }}
@@ -613,7 +613,7 @@ jobs:
       needs.deploy_probation_preprod.result == 'success' &&
       needs.helm_lint_probation_prod.result == 'success'
     needs: [deploy_probation_preprod, helm_lint_probation_prod, app_version, release_tag]
-    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@test/tag-based-releases
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/deploy_env.yml@v1
     secrets: inherit
     with:
       environment: ${{ inputs.probation-prod-env }}
