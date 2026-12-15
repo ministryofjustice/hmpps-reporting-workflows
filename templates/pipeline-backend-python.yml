@@ -1,0 +1,29 @@
+name: Pipeline
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  pipeline:
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/backend_python_pipeline.yml@v1
+    secrets: inherit
+    with:
+      python-version: '3.13'
+      deploy-to-dev: true
+      deploy-to-test: true
+      publish-enabled: false
+      refresh-lambda: true
+      refresh-function: dpr-deltalake-monitor-function
+      notify-slack: false

@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: preproduction | production (or preprod | prod)
+        type: string
+        required: true
+      release-tag:
+        description: Git tag to rebuild and publish (e.g. v1.0.114)
+        type: string
+        required: true
+      release-type:
+        description: gradle | python | terraform
+        type: string
+        required: true
+        default: gradle
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/backend_release_pipeline.yml@v1
+    secrets: inherit
+    with:
+      environment: ${{ inputs.environment }}
+      release-tag: ${{ inputs.release-tag }}
+      release-type: ${{ inputs.release-type }}
+      publish-enabled: false

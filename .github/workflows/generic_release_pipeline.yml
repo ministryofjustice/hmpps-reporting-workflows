@@ -15,7 +15,7 @@ name: Generic release pipeline
 # e.g. to roll dev/test back to an earlier feature build.
 #
 # App stubs (e.g. MI-UI .github/workflows/release.yml) call this via
-# workflow_call. digital-prison-reporting-releases dispatches those stubs.
+# workflow_call. hmpps-reporting-releases (helm_app_release.yml) dispatches those stubs.
 # Does not use CircleCI hmpps-reporting-orb / generic_release.
 
 on:

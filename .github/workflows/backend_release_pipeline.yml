@@ -1,0 +1,232 @@
+name: Backend release pipeline
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment / AWS env (preproduction|production or preprod|prod)
+        type: string
+        required: true
+      release-tag:
+        description: Git tag to checkout and rebuild (e.g. v1.0.114)
+        type: string
+        required: true
+      release-type:
+        description: gradle | python | terraform | thirdparty_artifacts | flyway
+        type: string
+        required: true
+      app:
+        type: string
+        default: ''
+      java-version:
+        type: string
+        default: '21'
+      python-version:
+        type: string
+        default: '3.13'
+      gradle-build-command:
+        type: string
+        default: 'jar shadowJar'
+      bucket-prefix:
+        type: string
+        default: 'dpr-artifact-store'
+      deploy-script:
+        type: boolean
+        default: false
+      refresh-lambda:
+        type: boolean
+        default: false
+      refresh-function:
+        type: string
+        default: ''
+      state-bucket-prefix:
+        type: string
+        default: 'dpr-terraform-state'
+      code-path:
+        type: string
+        default: '.'
+      terraform-version:
+        type: string
+        default: '1.10.0'
+      publish-enabled:
+        type: boolean
+        default: false
+      notify-slack:
+        type: boolean
+        default: true
+      slack-channel:
+        type: string
+        default: 'dpr_release_alerts'
+    secrets:
+      GRADLE_CACHE_ENCRYPTION_KEY:
+        required: false
+      HMPPS_SRE_SLACK_BOT_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    name: Release ${{ inputs.release-type }} to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Normalise environment
+        id: env
+        run: |
+          case "${{ inputs.environment }}" in
+            preprod|preproduction) echo "aws_env=preproduction" >> "$GITHUB_OUTPUT"; echo "gh_env=preproduction" >> "$GITHUB_OUTPUT" ;;
+            prod|production) echo "aws_env=production" >> "$GITHUB_OUTPUT"; echo "gh_env=production" >> "$GITHUB_OUTPUT" ;;
+            *) echo "aws_env=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"; echo "gh_env=${{ inputs.environment }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+          APP="${{ inputs.app }}"
+          if [ -z "$APP" ]; then APP="${{ github.event.repository.name }}"; fi
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          TAG="${{ inputs.release-tag }}"
+          TAG="${TAG#v}"
+          echo "artifact_version=${TAG}.rel" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout release tag
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ inputs.release-tag }}
+          fetch-depth: 0
+
+      - name: Configure AWS
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: ${{ steps.env.outputs.aws_env }}
+      - name: Setup Java
+        if: inputs.release-type == 'gradle'
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+      - name: Setup Gradle
+        if: inputs.release-type == 'gradle'
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_CACHE_ENCRYPTION_KEY }}
+      - name: Build Gradle release
+        if: inputs.release-type == 'gradle'
+        run: ./gradlew -Pversion=${{ steps.env.outputs.artifact_version }} ${{ inputs.gradle-build-command }}
+      - name: Publish Gradle artifacts
+        if: inputs.release-type == 'gradle'
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ steps.env.outputs.app }}
+          version: ${{ steps.env.outputs.artifact_version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: ${{ steps.env.outputs.aws_env }}
+          source-dir: build/libs
+          mode: gradle
+          ref-name: main
+          deploy-script: ${{ inputs.deploy-script && 'true' || 'false' }}
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}
+      - name: Refresh Lambda (jar)
+        if: inputs.release-type == 'gradle' && inputs.refresh-lambda && inputs.refresh-function != ''
+        uses: ministryofjustice/hmpps-reporting-actions/actions/update-lambda-code@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          function-name: ${{ inputs.refresh-function }}
+          app: ${{ steps.env.outputs.app }}
+          version: ${{ steps.env.outputs.artifact_version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: ${{ steps.env.outputs.aws_env }}
+          ref-name: main
+          artifact-kind: jar
+          refresh: ${{ inputs.publish-enabled && 'true' || 'false' }}
+          dry-run-only: ${{ inputs.publish-enabled && 'false' || 'true' }}
+      - name: Setup Python
+        if: inputs.release-type == 'python'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Build Python zip
+        if: inputs.release-type == 'python'
+        run: |
+          pip install uv
+          APP="${{ steps.env.outputs.app }}"
+          VERSION="${{ steps.env.outputs.artifact_version }}"
+          rm -rf build dist && mkdir -p dist
+          uv pip install --python-platform x86_64-unknown-linux-gnu \
+            --python-version ${{ inputs.python-version }} --target build .
+          (cd build && zip -r -X "../dist/${APP}-${VERSION}.zip" .)
+      - name: Publish Python zip
+        if: inputs.release-type == 'python'
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ steps.env.outputs.app }}
+          version: ${{ steps.env.outputs.artifact_version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: ${{ steps.env.outputs.aws_env }}
+          source-dir: dist
+          mode: python
+          ref-name: main
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}
+      - name: Refresh Lambda (zip)
+        if: inputs.release-type == 'python' && inputs.refresh-lambda && inputs.refresh-function != ''
+        uses: ministryofjustice/hmpps-reporting-actions/actions/update-lambda-code@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          function-name: ${{ inputs.refresh-function }}
+          app: ${{ steps.env.outputs.app }}
+          version: ${{ steps.env.outputs.artifact_version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: ${{ steps.env.outputs.aws_env }}
+          ref-name: main
+          artifact-kind: zip
+          refresh: ${{ inputs.publish-enabled && 'true' || 'false' }}
+          dry-run-only: ${{ inputs.publish-enabled && 'false' || 'true' }}
+      - name: Setup Terraform
+        if: inputs.release-type == 'terraform'
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f744e7061ebf7f74ff5c0e9bd5 # v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+      - name: Terraform apply (release state key)
+        if: inputs.release-type == 'terraform' && inputs.publish-enabled
+        working-directory: ${{ inputs.code-path }}
+        env:
+          ENV: ${{ steps.env.outputs.aws_env }}
+          PROJECT: ${{ steps.env.outputs.app }}
+        run: |
+          set -euo pipefail
+          terraform init -backend=true \
+            -backend-config="bucket=${{ inputs.state-bucket-prefix }}-${ENV}" \
+            -backend-config="key=digital-prison-reporting/${PROJECT}.tfstate" \
+            -backend-config="region=eu-west-2"
+          terraform apply -auto-approve -var-file="config/${ENV}.tfvars"
+
+      - name: Sync mappings (terraform release)
+        if: inputs.release-type == 'terraform'
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ steps.env.outputs.app }}
+          version: n/a
+          bucket-prefix: dpr-glue-jobs
+          environment: ${{ steps.env.outputs.aws_env }}
+          source-dir: mappings
+          mode: files
+          ref-name: main
+          path-suffix: configs
+          exclude-app-name: 'true'
+          include-pattern: '*/*config.json'
+          exclude-pattern: '*'
+          sync-delete: 'true'
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}
+
+      - name: Unsupported type note
+        if: inputs.release-type == 'thirdparty_artifacts' || inputs.release-type == 'flyway'
+        run: |
+          echo "::warning::release-type=${{ inputs.release-type }} is recognized for board pins but not fully automated in v1. Port remaining orb steps before enabling publish."
+
+      - name: Notify Slack
+        if: always() && inputs.notify-slack
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.HMPPS_SRE_SLACK_BOT_TOKEN }}
+          payload: |
+            channel: "${{ inputs.slack-channel }}"
+            text: "*${{ github.event.repository.name }}* release `${{ inputs.release-tag }}` → *${{ steps.env.outputs.aws_env }}* (${{ inputs.release-type }}) — ${{ job.status }}"
+        continue-on-error: true

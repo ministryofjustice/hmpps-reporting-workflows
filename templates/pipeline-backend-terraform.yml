@@ -1,0 +1,37 @@
+name: Pipeline
+
+on:
+  push:
+    branches:
+      - '**'
+    paths:
+      - '**.tf'
+      - 'config/**'
+      - 'mappings/**'
+      - '.github/workflows/pipeline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  sync-mappings:
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/backend_s3_sync.yml@v1
+    secrets: inherit
+    with:
+      environments: 'development, test'
+      publish-enabled: false
+
+  terraform:
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/backend_terraform.yml@v1
+    secrets: inherit
+    with:
+      environments: 'development, test'
+      apply-enabled: false
+      publish-enabled: false

@@ -1,0 +1,250 @@
+name: Backend Gradle pipeline
+on:
+  workflow_call:
+    inputs:
+      java-version:
+        type: string
+        default: '21'
+      gradle-check-command:
+        type: string
+        default: 'check'
+      gradle-build-command:
+        type: string
+        default: 'jar shadowJar'
+      cache-key-file:
+        type: string
+        default: 'build.gradle.kts'
+      app:
+        description: App name for S3 path and artifact naming
+        type: string
+        default: ''
+      bucket-prefix:
+        type: string
+        default: 'dpr-artifact-store'
+      deploy-to-dev:
+        type: boolean
+        default: true
+      deploy-to-test:
+        type: boolean
+        default: true
+      deploy-script:
+        type: boolean
+        default: false
+      refresh-lambda:
+        type: boolean
+        default: false
+      refresh-function:
+        type: string
+        default: ''
+      publish-enabled:
+        description: When false, log publish targets only (no S3 / Lambda writes)
+        type: boolean
+        default: false
+      notify-slack:
+        type: boolean
+        default: true
+      slack-channel:
+        type: string
+        default: 'dpr_cicd_alerts'
+      tag-on-main:
+        description: Push semtag final patch on main after successful publish
+        type: boolean
+        default: true
+    secrets:
+      GRADLE_CACHE_ENCRYPTION_KEY:
+        required: false
+      HMPPS_SRE_SLACK_BOT_TOKEN:
+        required: false
+
+permissions:
+  contents: write
+  id-token: write
+  actions: read
+
+jobs:
+  test:
+    name: Gradle validate
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/gradle_validate.yml@v1
+    secrets: inherit
+    with:
+      java-version: ${{ inputs.java-version }}
+      gradle-check-command: ${{ inputs.gradle-check-command }}
+      cache-key-file: ${{ inputs.cache-key-file }}
+
+  version:
+    name: Semtag preview
+    runs-on: ubuntu-latest
+    needs: test
+    outputs:
+      version: ${{ steps.semtag.outputs.version }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+      - name: Preview version
+        id: semtag
+        uses: ministryofjustice/hmpps-reporting-actions/actions/semtag-version@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          mode: preview
+          ref-name: ${{ github.ref_name }}
+
+  build:
+    name: Build shadow JAR
+    runs-on: ubuntu-latest
+    needs: version
+    outputs:
+      app: ${{ steps.meta.outputs.app }}
+      version: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Resolve app name
+        id: meta
+        run: |
+          APP="${{ inputs.app }}"
+          if [ -z "$APP" ]; then
+            APP="${{ github.event.repository.name }}"
+          fi
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+      - name: Setup Java ${{ inputs.java-version }}
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_CACHE_ENCRYPTION_KEY }}
+      - name: Build
+        run: ./gradlew -Pversion=${{ needs.version.outputs.version }} ${{ inputs.gradle-build-command }}
+      - name: Upload jars
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gradle-jars
+          path: build/libs/*-all*.jar
+          if-no-files-found: error
+
+  publish-development:
+    name: Publish development
+    runs-on: ubuntu-latest
+    needs: build
+    if: inputs.deploy-to-dev
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Download jars
+        uses: actions/download-artifact@d3f86a106a0bac45b974a495465dfde80567d2ec # v4
+        with:
+          name: gradle-jars
+          path: build/libs
+      - name: Configure AWS (development)
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: development
+      - name: Publish to development
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ needs.build.outputs.app }}
+          version: ${{ needs.build.outputs.version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: development
+          source-dir: build/libs
+          mode: gradle
+          ref-name: ${{ github.ref_name }}
+          deploy-script: ${{ inputs.deploy-script && 'true' || 'false' }}
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}
+      - name: Refresh Lambda (development)
+        if: inputs.refresh-lambda && inputs.refresh-function != ''
+        uses: ministryofjustice/hmpps-reporting-actions/actions/update-lambda-code@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          function-name: ${{ inputs.refresh-function }}
+          app: ${{ needs.build.outputs.app }}
+          version: ${{ needs.build.outputs.version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: development
+          ref-name: ${{ github.ref_name }}
+          artifact-kind: jar
+          refresh: ${{ inputs.publish-enabled && 'true' || 'false' }}
+          dry-run-only: ${{ inputs.publish-enabled && 'false' || 'true' }}
+
+  publish-test:
+    name: Publish test
+    runs-on: ubuntu-latest
+    needs: build
+    if: inputs.deploy-to-test && github.ref_name == 'main'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Download jars
+        uses: actions/download-artifact@d3f86a106a0bac45b974a495465dfde80567d2ec # v4
+        with:
+          name: gradle-jars
+          path: build/libs
+      - name: Configure AWS (test)
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: test
+      - name: Publish to test
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ needs.build.outputs.app }}
+          version: ${{ needs.build.outputs.version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: test
+          source-dir: build/libs
+          mode: gradle
+          ref-name: ${{ github.ref_name }}
+          deploy-script: ${{ inputs.deploy-script && 'true' || 'false' }}
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}
+      - name: Refresh Lambda (test)
+        if: inputs.refresh-lambda && inputs.refresh-function != ''
+        uses: ministryofjustice/hmpps-reporting-actions/actions/update-lambda-code@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          function-name: ${{ inputs.refresh-function }}
+          app: ${{ needs.build.outputs.app }}
+          version: ${{ needs.build.outputs.version }}
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: test
+          ref-name: ${{ github.ref_name }}
+          artifact-kind: jar
+          refresh: ${{ inputs.publish-enabled && 'true' || 'false' }}
+          dry-run-only: ${{ inputs.publish-enabled && 'false' || 'true' }}
+
+  tag:
+    name: Semtag push
+    runs-on: ubuntu-latest
+    needs: [publish-development, publish-test]
+    if: |
+      always() &&
+      inputs.tag-on-main &&
+      github.ref_name == 'main' &&
+      needs.publish-development.result == 'success' &&
+      (needs.publish-test.result == 'success' || needs.publish-test.result == 'skipped')
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          token: ${{ github.token }}
+      - name: Tag next version
+        uses: ministryofjustice/hmpps-reporting-actions/actions/semtag-version@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          mode: tag
+          ref-name: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+
+  notify:
+    name: Slack notify
+    runs-on: ubuntu-latest
+    needs: [publish-development, publish-test, tag]
+    if: always() && inputs.notify-slack
+    steps:
+      - name: Notify Slack
+        if: env.SLACK_BOT_TOKEN != ''
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.HMPPS_SRE_SLACK_BOT_TOKEN }}
+        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.HMPPS_SRE_SLACK_BOT_TOKEN }}
+          payload: |
+            channel: "${{ inputs.slack-channel }}"
+            text: "*${{ github.event.repository.name }}* backend Gradle pipeline `${{ github.ref_name }}` — ${{ job.status == 'success' && needs.publish-development.result || 'see run' }}"

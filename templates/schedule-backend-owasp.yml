@@ -1,0 +1,19 @@
+name: Schedule
+
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  owasp:
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/security_gradle_owasp.yml@v1
+    secrets: inherit
+    with:
+      java-version: '21'
+      notify-slack: true
+      slack-channel: 'dpr_cicd_alerts'
