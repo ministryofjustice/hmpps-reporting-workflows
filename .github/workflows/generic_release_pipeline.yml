@@ -14,6 +14,10 @@ name: Generic release pipeline
 # app-version (Build.<sha> or an rc-* label) with checkout-ref (commit SHA),
 # e.g. to roll dev/test back to an earlier feature build.
 #
+# Protected environments may only be deployed when the run actor is
+# octo-sts[bot] (hmpps-reporting-releases dispatch). Engineers promote
+# preprod/prod via the releases board, not the app Actions UI.
+#
 # App stubs (e.g. MI-UI .github/workflows/release.yml) call this via
 # workflow_call. digital-prison-reporting-releases dispatches those stubs.
 # Does not use CircleCI hmpps-reporting-orb / generic_release.
@@ -99,8 +103,38 @@ permissions:
   packages: read
 
 jobs:
+  guard:
+    name: Restrict protected environments
+    runs-on: ubuntu-latest
+    steps:
+      - name: Allow protected envs only from releases board
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          UNPROTECTED: ${{ inputs.unprotected-environments }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          PROTECTED=true
+          for e in ${UNPROTECTED}; do
+            [ "${e}" = "${ENVIRONMENT}" ] && PROTECTED=false
+          done
+          if [ "${PROTECTED}" != "true" ]; then
+            echo "Unprotected environment ${ENVIRONMENT}: allowed for ${ACTOR}"
+            exit 0
+          fi
+          # Releases board dispatches with an Octo STS installation token.
+          if [ "${ACTOR}" = 'octo-sts[bot]' ] || [ "${TRIGGERING_ACTOR}" = 'octo-sts[bot]' ]; then
+            echo "Protected environment ${ENVIRONMENT}: allowed for ${ACTOR}"
+            exit 0
+          fi
+          echo "::error::Protected environment ${ENVIRONMENT} cannot be deployed by ${ACTOR}."
+          echo "::error::Promote preprod/prod via ministryofjustice/hmpps-reporting-releases instead."
+          exit 1
+
   verify_tag:
     name: Resolve release version
+    needs: [guard]
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.resolve.outputs.version }}
