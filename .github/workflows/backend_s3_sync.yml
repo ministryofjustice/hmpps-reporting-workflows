@@ -1,0 +1,96 @@
+name: Backend S3 sync
+on:
+  workflow_call:
+    inputs:
+      bucket-prefix:
+        type: string
+        default: 'dpr-glue-jobs'
+      source-dir:
+        type: string
+        default: 'mappings'
+      path-suffix:
+        type: string
+        default: 'configs'
+      exclude-app-name:
+        type: boolean
+        default: true
+      include-pattern:
+        type: string
+        default: '*/*config.json'
+      exclude-pattern:
+        type: string
+        default: '*'
+      sync-delete:
+        type: boolean
+        default: true
+      environments:
+        description: Comma-separated list (development, test, …)
+        type: string
+        default: 'development, test'
+      publish-enabled:
+        type: boolean
+        default: false
+      app:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  sync-development:
+    name: Sync development
+    runs-on: ubuntu-latest
+    if: contains(inputs.environments, 'dev')
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Configure AWS
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: development
+      - name: Sync mappings
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ inputs.app != '' && inputs.app || github.event.repository.name }}
+          version: 'n/a'
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: development
+          source-dir: ${{ inputs.source-dir }}
+          mode: files
+          ref-name: ${{ github.ref_name }}
+          path-suffix: ${{ inputs.path-suffix }}
+          exclude-app-name: ${{ inputs.exclude-app-name && 'true' || 'false' }}
+          include-pattern: ${{ inputs.include-pattern }}
+          exclude-pattern: ${{ inputs.exclude-pattern }}
+          sync-delete: ${{ inputs.sync-delete && 'true' || 'false' }}
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}
+
+  sync-test:
+    name: Sync test
+    runs-on: ubuntu-latest
+    if: contains(inputs.environments, 'test') && github.ref_name == 'main'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Configure AWS
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: test
+      - name: Sync mappings
+        uses: ministryofjustice/hmpps-reporting-actions/actions/publish-s3-artifacts@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          app: ${{ inputs.app != '' && inputs.app || github.event.repository.name }}
+          version: 'n/a'
+          bucket-prefix: ${{ inputs.bucket-prefix }}
+          environment: test
+          source-dir: ${{ inputs.source-dir }}
+          mode: files
+          ref-name: ${{ github.ref_name }}
+          path-suffix: ${{ inputs.path-suffix }}
+          exclude-app-name: ${{ inputs.exclude-app-name && 'true' || 'false' }}
+          include-pattern: ${{ inputs.include-pattern }}
+          exclude-pattern: ${{ inputs.exclude-pattern }}
+          sync-delete: ${{ inputs.sync-delete && 'true' || 'false' }}
+          dry-run: ${{ inputs.publish-enabled && 'false' || 'true' }}

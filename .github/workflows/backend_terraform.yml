@@ -1,0 +1,177 @@
+name: Backend Terraform
+on:
+  workflow_call:
+    inputs:
+      environments:
+        description: Comma-separated (development, test)
+        type: string
+        default: 'development, test'
+      code-path:
+        type: string
+        default: '.'
+      state-bucket-prefix:
+        type: string
+        default: 'dpr-terraform-state'
+      state-key:
+        type: string
+        default: 'validate.tfstate'
+      terraform-version:
+        type: string
+        default: '1.10.0'
+      apply-enabled:
+        description: When false, plan only
+        type: boolean
+        default: false
+      publish-enabled:
+        description: When false, skip AWS assume (dry log)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+jobs:
+  plan-development:
+    name: Plan development
+    runs-on: ubuntu-latest
+    if: contains(inputs.environments, 'dev')
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Configure AWS
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: development
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f744e7061ebf7f74ff5c0e9bd5 # v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+      - name: Terraform fmt / validate / plan
+        working-directory: ${{ inputs.code-path }}
+        env:
+          ENV: development
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive || true
+          terraform init -backend=true \
+            -backend-config="bucket=${{ inputs.state-bucket-prefix }}-${ENV}" \
+            -backend-config="key=digital-prison-reporting/${{ inputs.state-key }}" \
+            -backend-config="region=eu-west-2"
+          terraform validate
+          terraform plan -var-file="config/${ENV}.tfvars" -out=tfplan -no-color
+      - name: Upload plan
+        if: inputs.publish-enabled
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tfplan-development
+          path: ${{ inputs.code-path }}/tfplan
+
+  apply-development:
+    name: Apply development
+    runs-on: ubuntu-latest
+    needs: plan-development
+    if: |
+      inputs.apply-enabled &&
+      inputs.publish-enabled &&
+      github.ref_name == 'main' &&
+      contains(inputs.environments, 'dev')
+    environment: development
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Configure AWS
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: development
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f744e7061ebf7f74ff5c0e9bd5 # v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+      - name: Download plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a495465dfde80567d2ec # v4
+        with:
+          name: tfplan-development
+          path: ${{ inputs.code-path }}
+      - name: Terraform apply
+        working-directory: ${{ inputs.code-path }}
+        env:
+          ENV: development
+        run: |
+          set -euo pipefail
+          terraform init -backend=true \
+            -backend-config="bucket=${{ inputs.state-bucket-prefix }}-${ENV}" \
+            -backend-config="key=digital-prison-reporting/${{ inputs.state-key }}" \
+            -backend-config="region=eu-west-2"
+          terraform apply -auto-approve tfplan
+
+  plan-test:
+    name: Plan test
+    runs-on: ubuntu-latest
+    if: contains(inputs.environments, 'test') && github.ref_name == 'main'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Configure AWS
+        if: inputs.publish-enabled
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: test
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f744e7061ebf7f74ff5c0e9bd5 # v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+      - name: Terraform plan
+        working-directory: ${{ inputs.code-path }}
+        env:
+          ENV: test
+        run: |
+          set -euo pipefail
+          terraform init -backend=true \
+            -backend-config="bucket=${{ inputs.state-bucket-prefix }}-${ENV}" \
+            -backend-config="key=digital-prison-reporting/${{ inputs.state-key }}" \
+            -backend-config="region=eu-west-2"
+          terraform validate
+          terraform plan -var-file="config/${ENV}.tfvars" -out=tfplan -no-color
+      - name: Upload plan
+        if: inputs.publish-enabled
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tfplan-test
+          path: ${{ inputs.code-path }}/tfplan
+
+  apply-test:
+    name: Apply test
+    runs-on: ubuntu-latest
+    needs: plan-test
+    if: |
+      inputs.apply-enabled &&
+      inputs.publish-enabled &&
+      github.ref_name == 'main' &&
+      contains(inputs.environments, 'test')
+    environment: test
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Configure AWS
+        uses: ministryofjustice/hmpps-reporting-actions/actions/configure-aws-oidc@main # see BACKEND_ACTIONS_PIN.md
+        with:
+          environment: test
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f744e7061ebf7f74ff5c0e9bd5 # v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+      - name: Download plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a495465dfde80567d2ec # v4
+        with:
+          name: tfplan-test
+          path: ${{ inputs.code-path }}
+      - name: Terraform apply
+        working-directory: ${{ inputs.code-path }}
+        env:
+          ENV: test
+        run: |
+          set -euo pipefail
+          terraform init -backend=true \
+            -backend-config="bucket=${{ inputs.state-bucket-prefix }}-${ENV}" \
+            -backend-config="key=digital-prison-reporting/${{ inputs.state-key }}" \
+            -backend-config="region=eu-west-2"
+          terraform apply -auto-approve tfplan

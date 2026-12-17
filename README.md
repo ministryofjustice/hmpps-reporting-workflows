@@ -1,54 +1,143 @@
 # hmpps-reporting-workflows
 
 Central GitHub Actions **orchestrator** library for HMPPS Digital Prison
-Reporting — the reusable-workflow equivalent of Cloud Platform CircleCI
-config from [`hmpps-circleci-orb`](https://github.com/ministryofjustice/hmpps-circleci-orb)
-(`ministryofjustice/hmpps@11`).
+Reporting. Covers:
+
+- **Cloud Platform** (Helm apps) — parity with
+  [`hmpps-circleci-orb`](https://github.com/ministryofjustice/hmpps-circleci-orb)
+- **Modernisation Platform** (Gradle / Python / Terraform backends) — parity with
+  [`hmpps-reporting-orb`](https://github.com/ministryofjustice/hmpps-reporting-orb)
 
 Consuming repos hold only thin trigger-stub workflow files. Build / test /
 deploy / security job graphs live here. Step-level composites live in
 [`hmpps-reporting-actions`](https://github.com/ministryofjustice/hmpps-reporting-actions).
+Preprod and production promotions are pinned in
+[`hmpps-reporting-releases`](https://github.com/ministryofjustice/hmpps-reporting-releases).
 
 ## Versioning
 
 Consumers pin to a semver git tag (e.g. `@v1`), never `@main`. See
-[`docs/versioning.md`](docs/versioning.md).
+[`docs/versioning.md`](docs/versioning.md). Adding a new workflow is
+non-breaking and ships on the existing `v1` line.
 
 Pushing to `main` auto-creates the next patch tags via
 [`.github/workflows/release.yml`](.github/workflows/release.yml).
 Use **workflow_dispatch** for minor/major bumps.
 
+**Backend versioning** uses `semtag` (patch tags via `semtag-version`).
+**Frontend** apps use Conventional Commit `vX.Y.Z` when `enable-release-tag`
+is on.
+
 ## Layout
 
 - `.github/workflows/` — reusable `workflow_call` workflows:
-  - `frontend_java_pipeline.yml` — Gradle/Kotlin build/deploy (primary + optional probation)
-  - `frontend_node_pipeline.yml` — Node build/deploy (primary + optional probation)
-  - `pr_checks.yml` — PR checks (`stack: gradle|node`)
-  - `bump_version.yml` — bump shared lib (`stack: gradle|node`); SHA pins live here
-  - `generic_release_pipeline.yml` — helm-only promote of an app release tag `vX.Y.Z` (or legacy `Build.<sha>`), no rebuild
-  - `release_tag.yml` — creates the app release tag `vX.Y.Z` on main builds
-  - `github_release.yml` — publishes the GitHub Release (generated notes) for a stable tag
-  - `prune_images.yml` — scheduled clean-up of old feature-build images in GHCR
-  - `gradle_validate.yml`, `node_validate.yml`, `helm_lint.yml`,
-    `docker_build.yml`, `deploy_env.yml` — primitives
-  - `node_integration_tests.yml`, `node_acceptance_tests.yml` — optional Cypress
-    (flags on `frontend_node_pipeline`: `enable-integration-tests`,
-    `enable-acceptance-tests`, `acceptance-runs-on`; acceptance gates
-    TEST/preprod deploys; use self-hosted `hmpps-github-actions-runner` labels
-    when the app repo is in that runner group)
+  - **Cloud Platform**
+    - `frontend_java_pipeline.yml` — Gradle/Kotlin build/deploy (primary + optional probation)
+    - `frontend_node_pipeline.yml` — Node build/deploy (primary + optional probation)
+    - `pr_checks.yml` — PR checks (`stack: gradle|node`)
+    - `bump_version.yml` — bump shared lib (`stack: gradle|node`); SHA pins live here
+    - `generic_release_pipeline.yml` — helm-only promote of an app release tag `vX.Y.Z` (or legacy `Build.<sha>`), no rebuild
+    - `release_tag.yml` — creates the app release tag `vX.Y.Z` on main builds
+    - `github_release.yml` — publishes the GitHub Release (generated notes) for a stable tag
+    - `prune_images.yml` — scheduled clean-up of old feature-build images in GHCR
+    - `gradle_validate.yml`, `node_validate.yml`, `helm_lint.yml`,
+      `docker_build.yml`, `deploy_env.yml` — primitives
+    - `node_integration_tests.yml`, `node_acceptance_tests.yml` — optional Cypress
+  - **Modernisation Platform**
+    - `backend_gradle_pipeline.yml` — Gradle fat JAR → S3 (+ optional Lambda) for development/test
+    - `backend_python_pipeline.yml` — Python zip → S3 (+ optional Lambda) for development/test
+    - `backend_s3_sync.yml` — plain file sync (e.g. domains mappings → `dpr-glue-jobs`)
+    - `backend_terraform.yml` — plan/apply for development/test only (`validate.tfstate`)
+    - `backend_release_pipeline.yml` — board-driven preprod/prod rebuild + publish
+    - `security_gradle_owasp.yml` — scheduled Gradle OWASP dependency check
   - `security_*.yml` — proxies wrapping `hmpps-github-actions`
   - `security_drift_check.yml` — upstream pin drift guard
   - `validate.yml` — actionlint, shellcheck, unit tests
-- Step building blocks live in `hmpps-reporting-actions`
-  (`setup-node-npm`, `bump-version`, `update-sentry-release-secret`) — workflows call them via `@v1`
-- `scripts/` — shared shell helpers used by workflows / unit-tested locally
-  (`setup-node-npm`, `bump-version`). **Only this repo** pins composites to a
-  full commit SHA (MoJ org policy), e.g. `@71d35a9… # v1.0.5`. Apps pin
-  workflows `@v1` and never call actions directly — see
+- Step building blocks live in `hmpps-reporting-actions`. **Only this repo**
+  pins composites to a full commit SHA (MoJ org policy). Apps pin workflows
+  `@v1` and never call actions directly — see
   [`docs/versioning.md`](docs/versioning.md#governance-who-pins-what).
-- `templates/` — copy-paste thin callers for apps
-  (`pipeline-java.yml`, `pipeline-node.yml`, `bump-version.yml`, `release-app.yml`, …)
+- `templates/` — copy-paste thin callers:
+  - Cloud Platform: `pipeline-java.yml`, `pipeline-node.yml`, `bump-version.yml`, `release-app.yml`, …
+  - Modernisation Platform: `pipeline-backend-gradle.yml`, `pipeline-backend-python.yml`,
+    `pipeline-backend-terraform.yml`, `release-backend.yml`, `schedule-backend-owasp.yml`
 - `docs/` — versioning / process docs
+- `BACKEND_ACTIONS_PIN.md` — temporary `@main` pin note until MP actions are SHA-tagged
+
+## Modernisation Platform
+
+### Environment rule
+
+| Stage | Where it runs |
+|-------|----------------|
+| development + test | Component repo `pipeline.yml` → `backend_*_pipeline` / `backend_terraform` |
+| preprod + production | [`hmpps-reporting-releases`](https://github.com/ministryofjustice/hmpps-reporting-releases) only → component `release.yml` → `backend_release_pipeline` |
+
+Do **not** port `gradle_promote_live`. Do **not** publish preprod/prod from the
+component pipeline.
+
+### Supported build types
+
+| Type | Used by | Dev/test workflow | Board `release.type` | Artifact |
+|------|---------|-------------------|----------------------|----------|
+| `gradle` | jobs, lambdas, tickle, landing-zone, multiphase | `backend_gradle_pipeline` | `gradle` | `*-all.jar` + `vLatest` under `build-artifacts/<app>/jars/` |
+| `python` | deltalake monitor | `backend_python_pipeline` | `python` | `*.zip` + `vLatest` under `build-artifacts/<app>/zips/` |
+| `terraform` | domains | `backend_terraform` + `backend_s3_sync` | `terraform` | plan/apply; mappings → `dpr-glue-jobs` |
+| `thirdparty_artifacts` | thirdparty-components | board only | `thirdparty_artifacts` | jars under `third-party/` |
+| `flyway` | transfer callers | board only | `flyway` | invoke migrate Lambda |
+| `helm_app` | MI / MI-UI / demo / tools | `frontend_*_pipeline` | `helm_app` | GHCR image, Helm promote only |
+
+`publish-enabled: false` (default) dry-runs S3/Lambda/Terraform until OIDC
+roles are live.
+
+### Workflows → actions
+
+```mermaid
+flowchart LR
+  subgraph workflowsRepo [hmpps-reporting-workflows]
+    g[backend_gradle_pipeline]
+    p[backend_python_pipeline]
+    s[backend_s3_sync]
+    t[backend_terraform]
+    r[backend_release_pipeline]
+    f[frontend pipelines]
+  end
+
+  subgraph actionsRepo [hmpps-reporting-actions]
+    oidc[configure-aws-oidc]
+    pub[publish-s3-artifacts]
+    lam[update-lambda-code]
+    sem[semtag-version]
+    node[setup-node-npm]
+    sentry[update-sentry-release-secret]
+    ip[prepare-ip-allowlist]
+  end
+
+  g --> sem
+  g --> oidc
+  g --> pub
+  g --> lam
+  p --> sem
+  p --> oidc
+  p --> pub
+  p --> lam
+  s --> oidc
+  s --> pub
+  t --> oidc
+  r --> oidc
+  r --> pub
+  r --> lam
+  f --> node
+  f --> sentry
+  f --> ip
+```
+
+### Domains Terraform state keys
+
+- Component pipeline (dev/test): `digital-prison-reporting/validate.tfstate`
+- Releases board (preprod/prod): `digital-prison-reporting/<project>.tfstate`
+
+## Cloud Platform
 
 ### Deploy model
 
@@ -132,8 +221,8 @@ Defaults to dry-run; the repo's Actions access on the package needs Admin.
 
 App tags (`v*`) are the release pins. `bump_version` can optionally create
 `Lib-v*` bookmarks when a caller sets `create-lib-tag: true` (default off).
-See [`digital-prison-reporting-releases`](https://github.com/ministryofjustice/digital-prison-reporting-releases)
-for the releases board.
+See [`hmpps-reporting-releases`](https://github.com/ministryofjustice/hmpps-reporting-releases)
+for the releases board (Cloud Platform + Modernisation Platform).
 
 ### Optional Sentry (primary deploys)
 
@@ -192,10 +281,10 @@ Every consuming app uses the same filenames:
 ```text
 .github/workflows/
   pipeline.yml        # push / workflow_dispatch
-  pull-request.yml    # pull_request
-  schedule.yml        # scheduled security
+  pull-request.yml    # pull_request (Cloud Platform) / keep existing DE checks (Python)
+  schedule.yml        # scheduled security (OWASP where enabled)
   bump-version.yml    # optional: workflow_dispatch → bump_version.yml@v1
-  release.yml         # optional: helm-only promote (releases board / manual)
+  release.yml         # releases board dispatch only (helm_app or backend)
 ```
 
 Copy from `templates/`, fill repo-specific `with:` inputs, pin `@v1`.
@@ -204,4 +293,6 @@ Do not put `hmpps-reporting-actions` SHAs in app stubs.
 ## Related
 
 - Actions: `ministryofjustice/hmpps-reporting-actions`
-- CircleCI source of truth for MI/MI-UI: `ministryofjustice/hmpps-circleci-orb`
+- Releases board: `ministryofjustice/hmpps-reporting-releases`
+- CircleCI (Cloud Platform): `ministryofjustice/hmpps-circleci-orb`
+- CircleCI (Modernisation Platform): `ministryofjustice/hmpps-reporting-orb`

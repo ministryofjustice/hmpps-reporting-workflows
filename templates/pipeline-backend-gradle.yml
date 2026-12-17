@@ -1,0 +1,30 @@
+name: Pipeline
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  pipeline:
+    uses: ministryofjustice/hmpps-reporting-workflows/.github/workflows/backend_gradle_pipeline.yml@v1
+    secrets: inherit
+    with:
+      java-version: '21'
+      gradle-build-command: 'clean jar shadowJar'
+      cache-key-file: 'build.gradle.kts'
+      deploy-to-dev: true
+      deploy-to-test: true
+      publish-enabled: false
+      notify-slack: true
+      slack-channel: 'dpr_cicd_alerts'
